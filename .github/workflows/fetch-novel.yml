@@ -18,6 +18,16 @@ jobs:
       - name: 环境自检（打印出口 IP 与各文件服务器连通性）
         run: |
           echo "runner egress IP:"; curl -s --max-time 10 https://api.ipify.org || true; echo
+          echo "== kemono 主站 =="
+          curl -s -o /dev/null --max-time 15 -w "kemono.cr/            -> %{http_code}\n" https://kemono.cr/ || echo "kemono.cr 失败"
+          curl -s -o /dev/null --max-time 15 -w "kemono api            -> %{http_code}\n" https://kemono.cr/api/v1/fanbox/user/94373657/post/8444520 || echo "api 失败"
+          echo "== DNS 解析 =="
+          getent hosts n1.kemono.cr n2.kemono.cr n3.kemono.cr n4.kemono.cr || echo "解析失败"
+          echo "== TCP 443 =="
+          for ip in 91.149.227.10 91.149.227.11 91.149.227.12 91.149.227.13 190.115.31.240; do
+            timeout 8 bash -c "cat < /dev/null > /dev/tcp/$ip/443" 2>/dev/null && echo "$ip:443 open" || echo "$ip:443 closed/timeout"
+          done
+          echo "== 各文件服务器 =="
           for h in 1 2 3 4; do
             printf "n%s.kemono.cr -> " "$h"
             code=$(curl -sI --connect-timeout 5 --max-time 10 "https://n$h.kemono.cr/" -o /dev/null -w "%{http_code}" 2>/dev/null) || code="exit=$?"
