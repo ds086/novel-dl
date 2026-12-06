@@ -20,8 +20,10 @@ jobs:
           echo "runner egress IP:"; curl -s --max-time 10 https://api.ipify.org || true; echo
           for h in 1 2 3 4; do
             printf "n%s.kemono.cr -> " "$h"
-            curl -sI --max-time 15 "https://n$h.kemono.cr/" -o /dev/null -w "%{http_code}\n" || echo "fail"
+            code=$(curl -sI --connect-timeout 5 --max-time 10 "https://n$h.kemono.cr/" -o /dev/null -w "%{http_code}" 2>/dev/null) || code="exit=$?"
+            echo "$code"
           done
+          echo "（000 / exit= 表示完全没响应；403/404 也算通，说明能到服务器）"
 
       - name: 下载两个 zip（n1→n4 轮询 + 重试 + PK 校验）
         run: |
@@ -34,8 +36,8 @@ jobs:
             for h in 1 2 3 4; do
               url="https://n${h}.kemono.cr${path}"
               echo "==> $name  <-  $url"
-              if curl -fL --retry 3 --retry-delay 2 --retry-all-errors \
-                      --connect-timeout 20 --max-time 600 \
+              if curl -fL --retry 1 --retry-delay 1 --retry-all-errors \
+                      --connect-timeout 6 --max-time 20 \
                       -A "$UA" -e 'https://kemono.cr/' \
                       -o "dl/$name" "$url"; then
                 if [ "$(head -c 2 "dl/$name")" = "PK" ]; then
