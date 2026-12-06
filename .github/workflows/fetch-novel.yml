@@ -1,0 +1,121 @@
+name: fetch-novel-14-16
+
+on:
+  workflow_dispatch:          # 手动触发
+  push:
+    paths:
+      - '.github/workflows/fetch-novel.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: 环境自检（打印出口 IP 与各文件服务器连通性）
+        run: |
+          echo "runner egress IP:"; curl -s --max-time 10 https://api.ipify.org || true; echo
+          for h in 1 2 3 4; do
+            printf "n%s.kemono.cr -> " "$h"
+            curl -sI --max-time 15 "https://n$h.kemono.cr/" -o /dev/null -w "%{http_code}\n" || echo "fail"
+          done
+
+      - name: 下载两个 zip（n1→n4 轮询 + 重试 + PK 校验）
+        run: |
+          set -u
+          mkdir -p dl
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+          fetch () {
+            name="$1"; path="$2"
+            for h in 1 2 3 4; do
+              url="https://n${h}.kemono.cr${path}"
+              echo "==> $name  <-  $url"
+              if curl -fL --retry 3 --retry-delay 2 --retry-all-errors \
+                      --connect-timeout 20 --max-time 600 \
+                      -A "$UA" -e 'https://kemono.cr/' \
+                      -o "dl/$name" "$url"; then
+                if [ "$(head -c 2 "dl/$name")" = "PK" ]; then
+                  echo "OK  $name  $(du -h "dl/$name" | cut -f1)  via n$h"
+                  return 0
+                else
+                  echo "not a zip: $(head -c 80 "dl/$name")"
+                fi
+              fi
+            done
+            echo "::error::$name 四个镜像均下载失败"
+            return 1
+          }
+
+          rc=0
+          fetch "15-16.zip" "/data/4d/1b/4d1b7669cdff778bdec8bd1d13826730038115bab42a3bf7c8fa43c411ec6047.zip" || rc=1
+          fetch "10-14.zip" "/data/44/14/441413da61df5b3e3860980a9b3d9013dbc8c00952b3e5b295853bb6f83ec.zip" || rc=1
+          ls -l dl
+          exit $rc
+
+      - name: 解压并合并成 txt（兼容 GBK 文件名与 GB18030 正文）
+        if: always()
+        run: |
+          mkdir -p merged
+          python3 - <<'PY'
+          import glob, os, zipfile
+
+          def fixname(n: str) -> str:
+              try:
+                  return n.encode('cp437').decode('gbk')
+              except Exception:
+                  return n
+
+          def decode(raw: bytes) -> str:
+              for enc in ('utf-8-sig', 'utf-8', 'gb18030', 'utf-16'):
+                  try:
+                      return raw.decode(enc)
+                  except UnicodeDecodeError:
+                      continue
+              return raw.decode('utf-8', 'ignore')
+
+          chunks, skipped = [], []
+          order = {'15-16.zip': 0, '10-14.zip': 1}
+          for zp in sorted(glob.glob('dl/*.zip'), key=lambda p: order.get(os.path.basename(p), 9)):
+              try:
+                  with zipfile.ZipFile(zp) as z:
+                      for info in z.infolist():
+                          if info.is_dir():
+                              continue
+                          raw = z.read(info)
+                          name = fixname(info.filename)
+                          low = name.lower()
+                          if low.endswith(('.txt', '.md')):
+                              chunks.append((os.path.basename(zp), name, decode(raw)))
+                              print(f'[text] {zp} :: {name}  {len(raw)}B')
+                          else:
+                              skipped.append((os.path.basename(zp), name, len(raw)))
+                              print(f'[skip] {zp} :: {name}  {len(raw)}B')
+              except Exception as e:
+                  print(f'[warn] {zp}: {e}')
+
+          if chunks:
+              out = 'merged/热爱扩张的妈妈_第14-16章.txt'
+              with open(out, 'w', encoding='utf-8') as f:
+                  f.write('《热爱扩张的妈妈为了取悦男人宁愿变成公共精厕》 第14-16章\n作者：绿不完\n\n')
+                  for zp, name, text in chunks:
+                      f.write(f'\n\n===== {zp} :: {name} =====\n\n{text.strip()}\n')
+              print(f'[done] {out}  {sum(len(t) for _, _, t in chunks)} 字')
+          if skipped:
+              print('[note] 非文本成员（可能是图片），已随 zip 一起上传为 artifact')
+          PY
+          ls -l merged || true
+
+      - name: 上传产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: novel-14-16
+          path: |
+            dl/*.zip
+            merged/*.txt
+          if-no-files-found: warn
+          retention-days: 7
