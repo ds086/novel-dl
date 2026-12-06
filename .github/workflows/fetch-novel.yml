@@ -27,11 +27,13 @@ jobs:
           for ip in 91.149.227.10 91.149.227.11 91.149.227.12 91.149.227.13 190.115.31.240; do
             timeout 8 bash -c "cat < /dev/null > /dev/tcp/$ip/443" 2>/dev/null && echo "$ip:443 open" || echo "$ip:443 closed/timeout"
           done
-          echo "== 各文件服务器 =="
-          for h in 1 2 3 4; do
-            printf "n%s.kemono.cr -> " "$h"
-            code=$(curl -sI --connect-timeout 5 --max-time 10 "https://n$h.kemono.cr/" -o /dev/null -w "%{http_code}" 2>/dev/null) || code="exit=$?"
-            echo "$code"
+          echo "== 各文件服务器（IPv4 / IPv6 分别测）=="
+          for fam in -4 -6; do
+            for h in 1 2 3 4; do
+              printf "n%s %s -> " "$h" "$fam"
+              code=$(curl $fam -sI --connect-timeout 5 --max-time 8 "https://n$h.kemono.cr/" -o /dev/null -w "%{http_code}" 2>/dev/null) || code="exit=$?"
+              echo "$code"
+            done
           done
           echo "（000 / exit= 表示完全没响应；403/404 也算通，说明能到服务器）"
 
@@ -43,22 +45,24 @@ jobs:
 
           fetch () {
             name="$1"; path="$2"
-            for h in 1 2 3 4; do
-              url="https://n${h}.kemono.cr${path}"
-              echo "==> $name  <-  $url"
-              if curl -fL --retry 1 --retry-delay 1 --retry-all-errors \
-                      --connect-timeout 6 --max-time 20 \
-                      -A "$UA" -e 'https://kemono.cr/' \
-                      -o "dl/$name" "$url"; then
-                if [ "$(head -c 2 "dl/$name")" = "PK" ]; then
-                  echo "OK  $name  $(du -h "dl/$name" | cut -f1)  via n$h"
-                  return 0
-                else
-                  echo "not a zip: $(head -c 80 "dl/$name")"
+            for fam in -6 -4; do
+              for h in 1 2 3 4; do
+                url="https://n${h}.kemono.cr${path}"
+                echo "==> $name  <-  $url  [$fam]"
+                if curl $fam -fL --retry 1 --retry-delay 1 --retry-all-errors \
+                        --connect-timeout 8 --max-time 120 \
+                        -A "$UA" -e 'https://kemono.cr/' \
+                        -o "dl/$name" "$url"; then
+                  if [ "$(head -c 2 "dl/$name")" = "PK" ]; then
+                    echo "OK  $name  $(du -h "dl/$name" | cut -f1)  via n$h $fam"
+                    return 0
+                  else
+                    echo "not a zip: $(head -c 80 "dl/$name")"
+                  fi
                 fi
-              fi
+              done
             done
-            echo "::error::$name 四个镜像均下载失败"
+            echo "::error::$name 四个镜像（IPv6+IPv4）均下载失败"
             return 1
           }
 
